@@ -42,6 +42,11 @@
   .langModes input{display:none}
   .langModes label:has(input:checked){border-color:#7c3aed;background:#2e1a52;box-shadow:0 0 0 2px #7c3aed inset}
   #nowEn{font-size:18px;font-weight:700;color:#c4b5fd;min-height:24px;text-align:center;margin-top:6px}
+  .sizeCtl{border:2px solid transparent;border-radius:10px;padding:6px 10px;margin:6px 0}
+  .sizeCtl.active{border-color:#7c3aed;background:#2e1a52}
+  .sizeCtl.inactive{opacity:.35}
+  .sizeCtl .why{font-size:12px;color:#f0abfc}
+  input[type=range]:disabled{cursor:not-allowed}
 </style>
 </head>
 <body>
@@ -181,9 +186,10 @@ if (mode === "display") {
 /* ================= LISTEN ================= */
 if (mode === "listen") {
   document.body.className = "listen";
-  const displayUrl = location.origin + location.pathname + "?mode=display&room=" + room;
+  // &v= はOBSブラウザソースの古いキャッシュ回避用（更新のたびに上げる）
+  const displayUrl = location.origin + location.pathname + "?mode=display&room=" + room + "&v=4";
   document.getElementById("app").innerHTML = `
-    <h1>🎤 ライブ字幕（聞き役）</h1>
+    <h1>🎤 ライブ字幕（聞き役）<small style="font-size:12px;color:#aa9"> v4</small></h1>
     <p class="hint">Chrome / Edge で開いてください。OBSの中のブラウザでは音声認識が動きません。</p>
     <div class="card">
       <button id="toggle">聞き取りを始める</button><span id="status">停止中</span>
@@ -210,9 +216,10 @@ if (mode === "listen") {
     <div class="card">
       <b>見た目</b>
       <label>文字色</label><input type="color" id="color">
-      <label>大きさ（日本語のみ／英語のみ） <span id="sizeVal"></span></label><input type="range" id="size" min="24" max="80">
-      <label>日本語＋英語のとき：日本語の大きさ <span id="sizeJaVal"></span></label><input type="range" id="sizeJa" min="24" max="80">
-      <label>日本語＋英語のとき：英語の大きさ <span id="sizeEnVal"></span></label><input type="range" id="sizeEn" min="18" max="80">
+      <p class="hint" id="sizeNote"></p>
+      <div class="sizeCtl" id="ctlSize"><label id="sizeLabel">大きさ <span id="sizeVal"></span></label><input type="range" id="size" min="24" max="80"><div class="why"></div></div>
+      <div class="sizeCtl" id="ctlSizeJa"><label>日本語＋英語のとき：日本語の大きさ <span id="sizeJaVal"></span></label><input type="range" id="sizeJa" min="24" max="80"><div class="why"></div></div>
+      <div class="sizeCtl" id="ctlSizeEn"><label>日本語＋英語のとき：英語の大きさ <span id="sizeEnVal"></span></label><input type="range" id="sizeEn" min="18" max="80"><div class="why"></div></div>
       <label>位置</label><select id="pos"><option value="bottom">下</option><option value="top">上</option></select>
       <label><input type="checkbox" id="outline"> 縁取り</label>
       <label><input type="checkbox" id="volumeScale"> 叫ぶと大きくなる</label>
@@ -230,6 +237,31 @@ if (mode === "listen") {
     localStorage.removeItem("lc-room"); location.search = ""; };
 
   const $ = id => document.getElementById(id);
+  // 現在の言語モードで「今効く」スライダーだけ有効化＋強調し、効かないものは無効化して理由を出す。
+  // プレビュー（#now/#nowEn）にも実サイズ・色を反映し、喋らなくても変化が見えるようにする。
+  function updateSizeUI() {
+    const both = settings.langMode === "ja-en";
+    const set = (ctl, input, active, why) => {
+      $(ctl).className = "sizeCtl " + (active ? "active" : "inactive");
+      $(input).disabled = !active;
+      $(ctl).querySelector(".why").textContent = active ? "← 今のモードで効くのはこれ" : why;
+    };
+    set("ctlSize", "size", !both, "日本語＋英語モードでは下の2本が効きます");
+    set("ctlSizeJa", "sizeJa", both, "「日本語＋英語」モードのときだけ効きます");
+    set("ctlSizeEn", "sizeEn", both, "「日本語＋英語」モードのときだけ効きます");
+    $("sizeLabel").firstChild.textContent =
+      settings.langMode === "en" ? "英語のみの大きさ " :
+      settings.langMode === "ja" ? "日本語のみの大きさ " : "大きさ（単独モード用） ";
+    $("sizeNote").textContent = both
+      ? "いまは「日本語＋英語」モード：日本語と英語の大きさを別々に変えられます。"
+      : `いまは「${settings.langMode === "en" ? "英語のみ" : "日本語のみ"}」モード：効くスライダーは1本だけです（同時表示用の2本は無効）。`;
+    const jaPx = both ? settings.sizeJa : settings.size;
+    const enPx = both ? settings.sizeEn : settings.size;
+    $("now").style.fontSize = jaPx + "px"; $("now").style.color = settings.color;
+    $("nowEn").style.fontSize = enPx + "px"; $("nowEn").style.color = settings.color;
+    if (!$("now").textContent) $("now").textContent = "字幕サンプル";
+    if (!$("nowEn").textContent && settings.langMode !== "ja") $("nowEn").textContent = "Subtitle sample";
+  }
   function syncForm() {
     $("color").value = settings.color;
     $("size").value = settings.size; $("sizeVal").textContent = settings.size + "px";
@@ -241,6 +273,7 @@ if (mode === "listen") {
     $("replacements").value = settings.replacements;
     for (const r of document.querySelectorAll('input[name="langMode"]'))
       r.checked = r.value === (settings.langMode || "en");
+    updateSizeUI();
   }
   function saveSettings() {
     settings = { color:$("color").value, size:+$("size").value, sizeJa:+$("sizeJa").value, sizeEn:+$("sizeEn").value, pos:$("pos").value,
@@ -252,6 +285,7 @@ if (mode === "listen") {
     $("sizeVal").textContent = settings.size + "px";
     $("sizeJaVal").textContent = settings.sizeJa + "px";
     $("sizeEnVal").textContent = settings.sizeEn + "px";
+    updateSizeUI();
     publish("settings", settings);
   }
   for (const id of ["color","size","sizeJa","sizeEn","pos","outline","volumeScale","fadeSec","counterWord","replacements"])
