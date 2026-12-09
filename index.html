@@ -16,8 +16,6 @@
         transition:opacity .6s;text-shadow:2px 2px 0 #000,-2px 2px 0 #000,2px -2px 0 #000,-2px -2px 0 #000,0 2px 0 #000,0 -2px 0 #000,2px 0 0 #000,-2px 0 0 #000}
   .line.interim{opacity:.65}
   .line.fading{opacity:0}
-  #counter{position:fixed;right:24px;bottom:24px;color:#fff;font-weight:800;font-size:28px;
-           text-shadow:2px 2px 0 #000,-2px 2px 0 #000,2px -2px 0 #000,-2px -2px 0 #000}
   /* ---- listen mode ---- */
   body.listen{background:#16121f;color:#eee;padding:20px;max-width:760px;margin:0 auto}
   h1{font-size:22px}
@@ -25,11 +23,9 @@
   button.stop{background:#b91c1c}
   .card{background:#221a33;border-radius:14px;padding:16px;margin:14px 0}
   label{display:block;margin:10px 0 4px;font-size:14px;color:#cbb}
-  input[type=text],textarea,select{width:100%;padding:9px;border-radius:8px;border:1px solid #443;background:#100c18;color:#eee}
+  select{width:100%;padding:9px;border-radius:8px;border:1px solid #443;background:#100c18;color:#eee}
   input[type=range]{width:100%}
   #now{font-size:24px;font-weight:800;min-height:36px;background:#000;border-radius:10px;padding:14px;text-align:center}
-  #meterWrap{height:14px;background:#333;border-radius:7px;overflow:hidden;margin-top:8px}
-  #meter{height:100%;width:0;background:linear-gradient(90deg,#22c55e,#eab308,#ef4444)}
   .url{word-break:break-all;background:#100c18;padding:10px;border-radius:8px;font-size:13px}
   .hint{color:#aa9;font-size:13px;line-height:1.6}
   #status{margin-left:12px;color:#9f9}
@@ -71,15 +67,15 @@ let room = params.get("room") || localStorage.getItem("lc-room") || "";
 if (!room) { room = [...crypto.getRandomValues(new Uint8Array(16))].map(b=>b.toString(16).padStart(2,"0")).join(""); }
 localStorage.setItem("lc-room", room);
 
-const DEFAULTS = { color:"#ffffff", size:44, sizeJa:44, sizeEn:34, pos:"bottom", outline:true, fadeSec:6,
-                   volumeScale:true, counterWord:"", replacements:"", langMode:"en" };
+const DEFAULTS = { color:"#ffffff", size:44, sizeJa:44, sizeEn:34, pos:"bottom", outline:true, fadeSec:6, langMode:"en" };
 const storedSettings = JSON.parse(localStorage.getItem("lc-settings")||"{}");
 // 旧・単一サイズ設定から移行: 共通サイズと同時表示の日本語に引き継ぎ、英語は少し小さめを初期値に
 if (storedSettings.size != null) {
   if (storedSettings.sizeJa == null) storedSettings.sizeJa = storedSettings.size;
   if (storedSettings.sizeEn == null) storedSettings.sizeEn = Math.round(storedSettings.size * 0.78);
 }
-let settings = { ...DEFAULTS, ...storedSettings };
+let settings = { ...DEFAULTS };
+for (const k of Object.keys(DEFAULTS)) if (storedSettings[k] !== undefined) settings[k] = storedSettings[k];
 
 /* ---------- transport: RTDB REST/SSE or BroadcastChannel ---------- */
 const useRTDB = !!DATABASE_URL;
@@ -97,25 +93,15 @@ function subscribe(path, cb) {
   } else bc.onmessage = e => { if (e.data.path === path) cb(e.data.data); };
 }
 
-/* ---------- text processing ---------- */
-function processText(text) {
-  for (const raw of (settings.replacements||"").split("\n")) {
-    const line = raw.trim(); if (!line) continue;
-    if (line.startsWith("!")) { if (text.includes(line.slice(1))) return null; }
-    else if (line.includes("=")) { const [a,b] = line.split("="); if (a) text = text.split(a).join(b||""); }
-  }
-  return text;
-}
-
 /* ================= DISPLAY ================= */
 if (mode === "display") {
   document.body.className = "display";
-  document.getElementById("app").innerHTML = `<div id="stage" class="bottom"></div><div id="counter"></div>`;
-  const stage = document.getElementById("stage"), counterEl = document.getElementById("counter");
+  document.getElementById("app").innerHTML = `<div id="stage" class="bottom"></div>`;
+  const stage = document.getElementById("stage");
   let interimEl = null;
-  const finals = new Map(); // id -> {ja,en,scale,el}
+  const finals = new Map(); // id -> {ja,en,el}
   function applySettings(s) {
-    settings = { ...settings, ...s };
+    for (const k of Object.keys(DEFAULTS)) if (s[k] !== undefined) settings[k] = s[k];
     stage.className = settings.pos === "top" ? "top" : "bottom";
     for (const f of finals.values()) renderFinal(f);
     if (interimEl) interimEl.style.display = settings.langMode === "en" ? "none" : "";
@@ -127,13 +113,13 @@ if (mode === "display") {
     if (e.data.path === "caption") showCaption(e.data.data);
   }; else subscribe("caption", showCaption);
 
-  function styleLine(el, scale) {
+  function styleLine(el) {
     el.style.color = settings.color;
     el.style.textShadow = settings.outline ? "" : "none";
     // 同時表示（日本語＋英語）だけ個別サイズ、単独モードは共通サイズ
     const both = settings.langMode === "ja-en";
-    const jaPx = Math.round((both ? (settings.sizeJa ?? settings.size ?? 44) : (settings.size ?? 44)) * (scale||1)) + "px";
-    const enPx = Math.round((both ? (settings.sizeEn ?? Math.round((settings.size ?? 44) * 0.78)) : (settings.size ?? 44)) * (scale||1)) + "px";
+    const jaPx = Math.round((both ? (settings.sizeJa ?? settings.size ?? 44) : (settings.size ?? 44))) + "px";
+    const enPx = Math.round((both ? (settings.sizeEn ?? Math.round((settings.size ?? 44) * 0.78)) : (settings.size ?? 44))) + "px";
     for (const child of el.children)
       child.style.fontSize = child.classList.contains("en") ? enPx : jaPx;
     if (!el.children.length) el.style.fontSize = jaPx; // interim（日本語）
@@ -149,12 +135,10 @@ if (mode === "display") {
     else if (mode === "ja-en") { add(f.ja); add(f.en, "en"); }
     else if (f.en) add(f.en, "en");
     else if (!(f.expectEn && !f.enFailed)) add(f.ja); // 英語のみ: 翻訳待ちは空、失敗時のみ日本語
-    styleLine(f.el, f.scale);
+    styleLine(f.el);
   }
   function showCaption(c) {
     if (!c) return;
-    if (c.counterWord !== undefined)
-      counterEl.textContent = c.counterWord ? `${c.counterWord} × ${c.counter||0}` : "";
     if (c.final) {
       const existing = finals.get(c.id);
       if (existing) { // 翻訳の後追い更新
@@ -165,7 +149,7 @@ if (mode === "display") {
       if (interimEl) { interimEl.remove(); interimEl = null; }
       if (!c.text && !c.en) return;
       const el = document.createElement("div");
-      const f = { ja: c.text || "", en: c.en || "", expectEn: !!c.expectEn, enFailed: !!c.enFailed, scale: c.scale, el };
+      const f = { ja: c.text || "", en: c.en || "", expectEn: !!c.expectEn, enFailed: !!c.enFailed, el };
       finals.set(c.id, f); renderFinal(f); stage.appendChild(el);
       while (stage.children.length > 3) {
         const first = stage.firstChild; first.remove();
@@ -178,7 +162,7 @@ if (mode === "display") {
       if (!c.text || settings.langMode === "en") {
         if (interimEl) { interimEl.remove(); interimEl = null; } return; }
       if (!interimEl) { interimEl = document.createElement("div"); interimEl.className = "line interim"; stage.appendChild(interimEl); }
-      interimEl.textContent = c.text; styleLine(interimEl, c.scale);
+      interimEl.textContent = c.text; styleLine(interimEl);
     }
   }
 }
@@ -187,15 +171,14 @@ if (mode === "display") {
 if (mode === "listen") {
   document.body.className = "listen";
   // &v= はOBSブラウザソースの古いキャッシュ回避用（更新のたびに上げる）
-  const displayUrl = location.origin + location.pathname + "?mode=display&room=" + room + "&v=4";
+  const displayUrl = location.origin + location.pathname + "?mode=display&room=" + room + "&v=5";
   document.getElementById("app").innerHTML = `
-    <h1>🎤 ライブ字幕（聞き役）<small style="font-size:12px;color:#aa9"> v4</small></h1>
+    <h1>🎤 ライブ字幕（聞き役）<small style="font-size:12px;color:#aa9"> v5</small></h1>
     <p class="hint">Chrome / Edge で開いてください。OBSの中のブラウザでは音声認識が動きません。</p>
     <div class="card">
       <button id="toggle">聞き取りを始める</button><span id="status">停止中</span>
       <div id="now" style="margin-top:14px"></div>
       <div id="nowEn"></div>
-      <div id="meterWrap"><div id="meter"></div></div>
       <p class="hint" id="modeNote"></p>
     </div>
     <div class="card">
@@ -222,11 +205,7 @@ if (mode === "listen") {
       <div class="sizeCtl" id="ctlSizeEn"><label>日本語＋英語のとき：英語の大きさ <span id="sizeEnVal"></span></label><input type="range" id="sizeEn" min="18" max="80"><div class="why"></div></div>
       <label>位置</label><select id="pos"><option value="bottom">下</option><option value="top">上</option></select>
       <label><input type="checkbox" id="outline"> 縁取り</label>
-      <label><input type="checkbox" id="volumeScale"> 叫ぶと大きくなる</label>
       <label>確定字幕が消えるまで（秒）</label><input type="range" id="fadeSec" min="2" max="15">
-      <label>口ぐせカウンター（空欄でオフ）</label><input type="text" id="counterWord" placeholder="例: やばい">
-      <label>言い換え（1行1件。「間違い=正しい表記」／「!NG語」でその行を非表示）</label>
-      <textarea id="replacements" rows="4" placeholder="けんとぅ=ケントゥ&#10;!出してはいけない語"></textarea>
     </div>`;
   document.getElementById("url").textContent = displayUrl;
   document.getElementById("modeNote").textContent = useRTDB
@@ -268,18 +247,15 @@ if (mode === "listen") {
     $("sizeJa").value = settings.sizeJa; $("sizeJaVal").textContent = settings.sizeJa + "px";
     $("sizeEn").value = settings.sizeEn; $("sizeEnVal").textContent = settings.sizeEn + "px";
     $("pos").value = settings.pos;
-    $("outline").checked = settings.outline; $("volumeScale").checked = settings.volumeScale;
-    $("fadeSec").value = settings.fadeSec; $("counterWord").value = settings.counterWord;
-    $("replacements").value = settings.replacements;
+    $("outline").checked = settings.outline;
+    $("fadeSec").value = settings.fadeSec;
     for (const r of document.querySelectorAll('input[name="langMode"]'))
       r.checked = r.value === (settings.langMode || "en");
     updateSizeUI();
   }
   function saveSettings() {
     settings = { color:$("color").value, size:+$("size").value, sizeJa:+$("sizeJa").value, sizeEn:+$("sizeEn").value, pos:$("pos").value,
-      outline:$("outline").checked, volumeScale:$("volumeScale").checked,
-      fadeSec:+$("fadeSec").value, counterWord:$("counterWord").value.trim(),
-      replacements:$("replacements").value,
+      outline:$("outline").checked, fadeSec:+$("fadeSec").value,
       langMode: document.querySelector('input[name="langMode"]:checked')?.value || "en" };
     localStorage.setItem("lc-settings", JSON.stringify(settings));
     $("sizeVal").textContent = settings.size + "px";
@@ -288,30 +264,11 @@ if (mode === "listen") {
     updateSizeUI();
     publish("settings", settings);
   }
-  for (const id of ["color","size","sizeJa","sizeEn","pos","outline","volumeScale","fadeSec","counterWord","replacements"])
+  for (const id of ["color","size","sizeJa","sizeEn","pos","outline","fadeSec"])
     $(id).addEventListener("input", saveSettings);
   for (const r of document.querySelectorAll('input[name="langMode"]'))
     r.addEventListener("change", saveSettings);
   syncForm(); publish("settings", settings);
-
-  /* ---- volume meter ---- */
-  let level = 0, peakDuringUtterance = 0;
-  async function startMeter() {
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio:true });
-      const ctx = new AudioContext(), an = ctx.createAnalyser(); an.fftSize = 512;
-      ctx.createMediaStreamSource(stream).connect(an);
-      const buf = new Uint8Array(an.frequencyBinCount);
-      (function tick(){ an.getByteTimeDomainData(buf);
-        let sum = 0; for (const v of buf) sum += (v-128)*(v-128);
-        level = Math.min(1, Math.sqrt(sum/buf.length)/40);
-        peakDuringUtterance = Math.max(peakDuringUtterance, level);
-        $("meter").style.width = (level*100) + "%";
-        requestAnimationFrame(tick); })();
-    } catch(e) { /* meter optional */ }
-  }
-  const scaleNow = () => settings.volumeScale
-    ? Math.max(0.6, Math.min(2.2, 0.7 + peakDuringUtterance*1.6)) : 1;
 
   /* ---- translation: Chrome Translator API → 無料APIフォールバック ---- */
   let translator = null, translatorState = "checking"; // checking|ready|fallback
@@ -367,29 +324,22 @@ if (mode === "listen") {
 
   /* ---- speech recognition ---- */
   const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-  let rec = null, running = false, counter = 0, lastSend = 0;
+  let rec = null, running = false, lastSend = 0;
   function sendCaption(text, final) {
-    const processed = processText(text);
-    $("now").textContent = processed ?? "（非表示）";
+    $("now").textContent = text;
     if (!final) $("nowEn").textContent = "";
-    if (final && settings.counterWord && processed)
-      counter += processed.split(settings.counterWord).length - 1;
-    const id = Date.now(), scale = scaleNow();
-    publish("caption", { text: processed ?? "", en: "", final, id,
-      expectEn: !!(final && processed && settings.langMode !== "ja"),
-      scale, counter, counterWord: settings.counterWord });
-    if (final) peakDuringUtterance = 0;
+    const id = Date.now();
+    publish("caption", { text, en: "", final, id,
+      expectEn: !!(final && text && settings.langMode !== "ja") });
     // 確定文だけ翻訳して同じidで後追い送信（表示側が英語を差し込む）
-    if (final && processed && settings.langMode !== "ja") {
-      translateJaEn(processed).then(en => {
+    if (final && text && settings.langMode !== "ja") {
+      translateJaEn(text).then(en => {
         if (!en) return;
         $("nowEn").textContent = en;
-        publish("caption", { text: processed, en, final: true, id,
-          scale, counter, counterWord: settings.counterWord });
+        publish("caption", { text, en, final: true, id });
       }).catch(()=>{ $("transStatus").textContent =
         "翻訳に失敗しました（日本語のまま表示されます）。Chromeを最新にすると内蔵翻訳が使えます。";
-        publish("caption", { text: processed, en: "", enFailed: true, final: true, id,
-          scale, counter, counterWord: settings.counterWord }); });
+        publish("caption", { text, en: "", enFailed: true, final: true, id }); });
     }
   }
   function startRec() {
@@ -415,8 +365,8 @@ if (mode === "listen") {
   }
   $("toggle").onclick = () => {
     running = !running; updateBtn();
-    if (running) { initTranslator(); startMeter(); startRec(); publish("settings", settings); }
-    else { if (rec) rec.stop(); publish("caption", { text:"", final:true, id:Date.now(), counter, counterWord:settings.counterWord }); }
+    if (running) { initTranslator(); startRec(); publish("settings", settings); }
+    else { if (rec) rec.stop(); publish("caption", { text:"", final:true, id:Date.now() }); }
   };
 }
 </script>
