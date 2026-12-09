@@ -3,6 +3,26 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<script>
+/* 自動更新チェック: version.json が新しければキャッシュを避けて1回だけ再読み込み */
+(function(){
+  var APP_VERSION = "v6";
+  try{
+    fetch("version.json?t=" + Date.now(), {cache:"no-store"})
+      .then(function(r){ return r.ok ? r.json() : null; })
+      .then(function(j){
+        if(!j || !j.version || j.version === APP_VERSION) return;
+        var key = "autoupdate-tried-" + j.version;
+        if(sessionStorage.getItem(key)) return;
+        sessionStorage.setItem(key, "1");
+        var u = new URL(location.href);
+        if(u.searchParams.get("v") === j.version) return;
+        u.searchParams.set("v", j.version);
+        location.replace(u.toString());
+      }).catch(function(){});
+  }catch(e){}
+})();
+</script>
 <title>ライブ字幕</title>
 <style>
   *{box-sizing:border-box}
@@ -173,7 +193,7 @@ if (mode === "listen") {
   // &v= はOBSブラウザソースの古いキャッシュ回避用（更新のたびに上げる）
   const displayUrl = location.origin + location.pathname + "?mode=display&room=" + room + "&v=5";
   document.getElementById("app").innerHTML = `
-    <h1>🎤 ライブ字幕（聞き役）<small style="font-size:12px;color:#aa9"> v5</small></h1>
+    <h1>🎤 ライブ字幕（聞き役）<small style="font-size:12px;color:#aa9"> v6</small></h1>
     <p class="hint">Chrome / Edge で開いてください。OBSの中のブラウザでは音声認識が動きません。</p>
     <div class="card">
       <button id="toggle">聞き取りを始める</button><span id="status">停止中</span>
