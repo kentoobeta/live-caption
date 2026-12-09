@@ -1,0 +1,253 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ライブ字幕</title>
+<style>
+  *{box-sizing:border-box}
+  body{margin:0;font-family:"Hiragino Maru Gothic ProN","M PLUS Rounded 1c",sans-serif}
+  /* ---- display mode ---- */
+  body.display{background:transparent;overflow:hidden}
+  #stage{position:fixed;left:0;right:0;padding:24px 48px;display:flex;flex-direction:column;gap:6px;pointer-events:none}
+  #stage.bottom{bottom:0;justify-content:flex-end}
+  #stage.top{top:0;justify-content:flex-start}
+  .line{color:#fff;font-weight:800;line-height:1.35;text-align:center;word-break:break-word;
+        transition:opacity .6s;text-shadow:2px 2px 0 #000,-2px 2px 0 #000,2px -2px 0 #000,-2px -2px 0 #000,0 2px 0 #000,0 -2px 0 #000,2px 0 0 #000,-2px 0 0 #000}
+  .line.interim{opacity:.65}
+  .line.fading{opacity:0}
+  #counter{position:fixed;right:24px;bottom:24px;color:#fff;font-weight:800;font-size:28px;
+           text-shadow:2px 2px 0 #000,-2px 2px 0 #000,2px -2px 0 #000,-2px -2px 0 #000}
+  /* ---- listen mode ---- */
+  body.listen{background:#16121f;color:#eee;padding:20px;max-width:760px;margin:0 auto}
+  h1{font-size:22px}
+  button{background:#7c3aed;color:#fff;border:0;border-radius:10px;padding:12px 22px;font-size:16px;font-weight:700;cursor:pointer}
+  button.stop{background:#b91c1c}
+  .card{background:#221a33;border-radius:14px;padding:16px;margin:14px 0}
+  label{display:block;margin:10px 0 4px;font-size:14px;color:#cbb}
+  input[type=text],textarea,select{width:100%;padding:9px;border-radius:8px;border:1px solid #443;background:#100c18;color:#eee}
+  input[type=range]{width:100%}
+  #now{font-size:24px;font-weight:800;min-height:36px;background:#000;border-radius:10px;padding:14px;text-align:center}
+  #meterWrap{height:14px;background:#333;border-radius:7px;overflow:hidden;margin-top:8px}
+  #meter{height:100%;width:0;background:linear-gradient(90deg,#22c55e,#eab308,#ef4444)}
+  .url{word-break:break-all;background:#100c18;padding:10px;border-radius:8px;font-size:13px}
+  .hint{color:#aa9;font-size:13px;line-height:1.6}
+  #status{margin-left:12px;color:#9f9}
+</style>
+</head>
+<body>
+<div id="app"></div>
+<script>
+"use strict";
+/* Firebase config: favorite-live と同じプロジェクト。databaseURL は RTDB 有効化後に記入。
+   空のままなら同一ブラウザ内 BroadcastChannel のローカルモードで動く（OBSには届かない）。 */
+const FIREBASE_CONFIG = {
+  apiKey: "AIzaSyDft0wNz_0N7Eljsuw1OiD59bakNGUy7QU",
+  authDomain: "favorite-live-38408.firebaseapp.com",
+  projectId: "favorite-live-38408",
+  storageBucket: "favorite-live-38408.firebasestorage.app",
+  messagingSenderId: "642124594329",
+  appId: "1:642124594329:web:fd9d4d719f1649d3940c08"
+};
+const DATABASE_URL = "https://favorite-live-38408-default-rtdb.asia-southeast1.firebasedatabase.app"; // 例: "https://favorite-live-38408-default-rtdb.asia-southeast1.firebasedatabase.app"
+
+const params = new URLSearchParams(location.search);
+const mode = params.get("mode") === "display" ? "display" : "listen";
+let room = params.get("room") || localStorage.getItem("lc-room") || "";
+if (!room) { room = [...crypto.getRandomValues(new Uint8Array(16))].map(b=>b.toString(16).padStart(2,"0")).join(""); }
+localStorage.setItem("lc-room", room);
+
+const DEFAULTS = { color:"#ffffff", size:44, pos:"bottom", outline:true, fadeSec:6,
+                   volumeScale:true, counterWord:"", replacements:"" };
+let settings = { ...DEFAULTS, ...JSON.parse(localStorage.getItem("lc-settings")||"{}") };
+
+/* ---------- transport: RTDB REST/SSE or BroadcastChannel ---------- */
+const useRTDB = !!DATABASE_URL;
+const bc = useRTDB ? null : new BroadcastChannel("live-caption-" + room);
+function publish(path, data) {
+  if (useRTDB) {
+    fetch(`${DATABASE_URL}/rooms/${room}/${path}.json`, { method:"PUT", body:JSON.stringify(data) }).catch(()=>{});
+  } else bc.postMessage({ path, data });
+}
+function subscribe(path, cb) {
+  if (useRTDB) {
+    const es = new EventSource(`${DATABASE_URL}/rooms/${room}/${path}.json`);
+    es.addEventListener("put", e => { const d = JSON.parse(e.data); if (d.data != null) cb(d.data); });
+    es.addEventListener("patch", e => { const d = JSON.parse(e.data); if (d.data != null) cb(d.data); });
+  } else bc.onmessage = e => { if (e.data.path === path) cb(e.data.data); };
+}
+
+/* ---------- text processing ---------- */
+function processText(text) {
+  for (const raw of (settings.replacements||"").split("\n")) {
+    const line = raw.trim(); if (!line) continue;
+    if (line.startsWith("!")) { if (text.includes(line.slice(1))) return null; }
+    else if (line.includes("=")) { const [a,b] = line.split("="); if (a) text = text.split(a).join(b||""); }
+  }
+  return text;
+}
+
+/* ================= DISPLAY ================= */
+if (mode === "display") {
+  document.body.className = "display";
+  document.getElementById("app").innerHTML = `<div id="stage" class="bottom"></div><div id="counter"></div>`;
+  const stage = document.getElementById("stage"), counterEl = document.getElementById("counter");
+  let interimEl = null, lastFinalId = 0;
+  function applySettings(s) {
+    settings = { ...settings, ...s };
+    stage.className = settings.pos === "top" ? "top" : "bottom";
+  }
+  subscribe("settings", applySettings);
+  // RTDB: caption と settings を別々に購読するため2本張る。BroadcastChannel は1ハンドラなので分岐
+  if (!useRTDB) bc.onmessage = e => {
+    if (e.data.path === "settings") applySettings(e.data.data);
+    if (e.data.path === "caption") showCaption(e.data.data);
+  }; else subscribe("caption", showCaption);
+
+  function styleLine(el, scale) {
+    el.style.color = settings.color;
+    el.style.fontSize = Math.round(settings.size * (scale||1)) + "px";
+    el.style.textShadow = settings.outline ? "" : "none";
+  }
+  function showCaption(c) {
+    if (!c) return;
+    if (c.counterWord !== undefined)
+      counterEl.textContent = c.counterWord ? `${c.counterWord} × ${c.counter||0}` : "";
+    if (c.final) {
+      if (c.id === lastFinalId) return; lastFinalId = c.id;
+      if (interimEl) { interimEl.remove(); interimEl = null; }
+      if (!c.text) return;
+      const el = document.createElement("div"); el.className = "line"; el.textContent = c.text;
+      styleLine(el, c.scale); stage.appendChild(el);
+      while (stage.children.length > 3) stage.firstChild.remove();
+      setTimeout(()=>{ el.classList.add("fading"); setTimeout(()=>el.remove(), 700); },
+                 Math.max(1, settings.fadeSec) * 1000);
+    } else {
+      if (!c.text) { if (interimEl) { interimEl.remove(); interimEl = null; } return; }
+      if (!interimEl) { interimEl = document.createElement("div"); interimEl.className = "line interim"; stage.appendChild(interimEl); }
+      interimEl.textContent = c.text; styleLine(interimEl, c.scale);
+    }
+  }
+}
+
+/* ================= LISTEN ================= */
+if (mode === "listen") {
+  document.body.className = "listen";
+  const displayUrl = location.origin + location.pathname + "?mode=display&room=" + room;
+  document.getElementById("app").innerHTML = `
+    <h1>🎤 ライブ字幕（聞き役）</h1>
+    <p class="hint">Chrome / Edge で開いてください。OBSの中のブラウザでは音声認識が動きません。</p>
+    <div class="card">
+      <button id="toggle">聞き取りを始める</button><span id="status">停止中</span>
+      <div id="now" style="margin-top:14px"></div>
+      <div id="meterWrap"><div id="meter"></div></div>
+      <p class="hint" id="modeNote"></p>
+    </div>
+    <div class="card">
+      <b>OBSに貼るURL</b>（ブラウザソース、幅1920・高さ1080）
+      <div class="url" id="url"></div>
+      <button id="copy" style="margin-top:8px">URLをコピー</button>
+      <button id="newRoom" style="margin-top:8px;background:#444">URLを作り直す</button>
+    </div>
+    <div class="card">
+      <b>見た目</b>
+      <label>文字色</label><input type="color" id="color">
+      <label>大きさ <span id="sizeVal"></span></label><input type="range" id="size" min="24" max="80">
+      <label>位置</label><select id="pos"><option value="bottom">下</option><option value="top">上</option></select>
+      <label><input type="checkbox" id="outline"> 縁取り</label>
+      <label><input type="checkbox" id="volumeScale"> 叫ぶと大きくなる</label>
+      <label>確定字幕が消えるまで（秒）</label><input type="range" id="fadeSec" min="2" max="15">
+      <label>口ぐせカウンター（空欄でオフ）</label><input type="text" id="counterWord" placeholder="例: やばい">
+      <label>言い換え（1行1件。「間違い=正しい表記」／「!NG語」でその行を非表示）</label>
+      <textarea id="replacements" rows="4" placeholder="けんとぅ=ケントゥ&#10;!出してはいけない語"></textarea>
+    </div>`;
+  document.getElementById("url").textContent = displayUrl;
+  document.getElementById("modeNote").textContent = useRTDB
+    ? "中継: Firebase Realtime Database"
+    : "⚠ ローカルモード（DATABASE_URL未設定）: 同じブラウザのタブ同士でしか届きません。OBS用にはREADMEの手順でRTDBを設定してください。";
+  document.getElementById("copy").onclick = () => navigator.clipboard.writeText(displayUrl);
+  document.getElementById("newRoom").onclick = () => {
+    localStorage.removeItem("lc-room"); location.search = ""; };
+
+  const $ = id => document.getElementById(id);
+  function syncForm() {
+    $("color").value = settings.color; $("size").value = settings.size;
+    $("sizeVal").textContent = settings.size + "px"; $("pos").value = settings.pos;
+    $("outline").checked = settings.outline; $("volumeScale").checked = settings.volumeScale;
+    $("fadeSec").value = settings.fadeSec; $("counterWord").value = settings.counterWord;
+    $("replacements").value = settings.replacements;
+  }
+  function saveSettings() {
+    settings = { color:$("color").value, size:+$("size").value, pos:$("pos").value,
+      outline:$("outline").checked, volumeScale:$("volumeScale").checked,
+      fadeSec:+$("fadeSec").value, counterWord:$("counterWord").value.trim(),
+      replacements:$("replacements").value };
+    localStorage.setItem("lc-settings", JSON.stringify(settings));
+    $("sizeVal").textContent = settings.size + "px";
+    publish("settings", settings);
+  }
+  for (const id of ["color","size","pos","outline","volumeScale","fadeSec","counterWord","replacements"])
+    $(id).addEventListener("input", saveSettings);
+  syncForm(); publish("settings", settings);
+
+  /* ---- volume meter ---- */
+  let level = 0, peakDuringUtterance = 0;
+  async function startMeter() {
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio:true });
+      const ctx = new AudioContext(), an = ctx.createAnalyser(); an.fftSize = 512;
+      ctx.createMediaStreamSource(stream).connect(an);
+      const buf = new Uint8Array(an.frequencyBinCount);
+      (function tick(){ an.getByteTimeDomainData(buf);
+        let sum = 0; for (const v of buf) sum += (v-128)*(v-128);
+        level = Math.min(1, Math.sqrt(sum/buf.length)/40);
+        peakDuringUtterance = Math.max(peakDuringUtterance, level);
+        $("meter").style.width = (level*100) + "%";
+        requestAnimationFrame(tick); })();
+    } catch(e) { /* meter optional */ }
+  }
+  const scaleNow = () => settings.volumeScale
+    ? Math.max(0.6, Math.min(2.2, 0.7 + peakDuringUtterance*1.6)) : 1;
+
+  /* ---- speech recognition ---- */
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  let rec = null, running = false, counter = 0, lastSend = 0;
+  function sendCaption(text, final) {
+    const processed = processText(text);
+    $("now").textContent = processed ?? "（非表示）";
+    if (final && settings.counterWord && processed)
+      counter += processed.split(settings.counterWord).length - 1;
+    publish("caption", { text: processed ?? "", final, id: Date.now(),
+      scale: scaleNow(), counter, counterWord: settings.counterWord });
+    if (final) peakDuringUtterance = 0;
+  }
+  function startRec() {
+    if (!SR) { $("status").textContent = "このブラウザは音声認識に未対応（Chrome/Edgeで開いて）"; return; }
+    rec = new SR(); rec.lang = "ja-JP"; rec.interimResults = true; rec.continuous = true;
+    rec.onresult = e => {
+      for (let i = e.resultIndex; i < e.results.length; i++) {
+        const r = e.results[i], text = r[0].transcript.trim();
+        if (!text) continue;
+        if (r.isFinal) sendCaption(text, true);
+        else if (Date.now() - lastSend > 150) { lastSend = Date.now(); sendCaption(text, false); }
+      }
+    };
+    rec.onerror = e => { if (e.error === "not-allowed") { running = false; updateBtn();
+      $("status").textContent = "マイクが許可されていません"; } };
+    rec.onend = () => { if (running) setTimeout(()=>{ try{ rec.start(); }catch(e){} }, 300); };
+    rec.start();
+  }
+  function updateBtn() {
+    $("toggle").textContent = running ? "止める" : "聞き取りを始める";
+    $("toggle").className = running ? "stop" : "";
+    $("status").textContent = running ? "聞き取り中" : "停止中";
+  }
+  $("toggle").onclick = () => {
+    running = !running; updateBtn();
+    if (running) { startMeter(); startRec(); publish("settings", settings); }
+    else { if (rec) rec.stop(); publish("caption", { text:"", final:true, id:Date.now(), counter, counterWord:settings.counterWord }); }
+  };
+}
+</script>
+</body>
+</html>
