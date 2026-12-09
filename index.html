@@ -33,8 +33,8 @@
   .url{word-break:break-all;background:#100c18;padding:10px;border-radius:8px;font-size:13px}
   .hint{color:#aa9;font-size:13px;line-height:1.6}
   #status{margin-left:12px;color:#9f9}
-  .line .en{font-size:.78em;opacity:.95}
-  .line.only-en .en{font-size:1em;opacity:1}
+  .line .en{opacity:.95}
+  .line.only-en .en{opacity:1}
   .langModes{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
   .langModes label{flex:1;min-width:140px;margin:0;padding:14px 10px;border:2px solid #443;border-radius:12px;
     background:#100c18;color:#eee;font-size:16px;font-weight:800;text-align:center;cursor:pointer}
@@ -66,9 +66,15 @@ let room = params.get("room") || localStorage.getItem("lc-room") || "";
 if (!room) { room = [...crypto.getRandomValues(new Uint8Array(16))].map(b=>b.toString(16).padStart(2,"0")).join(""); }
 localStorage.setItem("lc-room", room);
 
-const DEFAULTS = { color:"#ffffff", size:44, pos:"bottom", outline:true, fadeSec:6,
+const DEFAULTS = { color:"#ffffff", size:44, sizeJa:44, sizeEn:34, pos:"bottom", outline:true, fadeSec:6,
                    volumeScale:true, counterWord:"", replacements:"", langMode:"en" };
-let settings = { ...DEFAULTS, ...JSON.parse(localStorage.getItem("lc-settings")||"{}") };
+const storedSettings = JSON.parse(localStorage.getItem("lc-settings")||"{}");
+// 旧・単一サイズ設定から移行: 共通サイズと同時表示の日本語に引き継ぎ、英語は少し小さめを初期値に
+if (storedSettings.size != null) {
+  if (storedSettings.sizeJa == null) storedSettings.sizeJa = storedSettings.size;
+  if (storedSettings.sizeEn == null) storedSettings.sizeEn = Math.round(storedSettings.size * 0.78);
+}
+let settings = { ...DEFAULTS, ...storedSettings };
 
 /* ---------- transport: RTDB REST/SSE or BroadcastChannel ---------- */
 const useRTDB = !!DATABASE_URL;
@@ -118,8 +124,14 @@ if (mode === "display") {
 
   function styleLine(el, scale) {
     el.style.color = settings.color;
-    el.style.fontSize = Math.round(settings.size * (scale||1)) + "px";
     el.style.textShadow = settings.outline ? "" : "none";
+    // 同時表示（日本語＋英語）だけ個別サイズ、単独モードは共通サイズ
+    const both = settings.langMode === "ja-en";
+    const jaPx = Math.round((both ? (settings.sizeJa ?? settings.size ?? 44) : (settings.size ?? 44)) * (scale||1)) + "px";
+    const enPx = Math.round((both ? (settings.sizeEn ?? Math.round((settings.size ?? 44) * 0.78)) : (settings.size ?? 44)) * (scale||1)) + "px";
+    for (const child of el.children)
+      child.style.fontSize = child.classList.contains("en") ? enPx : jaPx;
+    if (!el.children.length) el.style.fontSize = jaPx; // interim（日本語）
   }
   function renderFinal(f) {
     const mode = settings.langMode || "en";
@@ -198,7 +210,9 @@ if (mode === "listen") {
     <div class="card">
       <b>見た目</b>
       <label>文字色</label><input type="color" id="color">
-      <label>大きさ <span id="sizeVal"></span></label><input type="range" id="size" min="24" max="80">
+      <label>大きさ（日本語のみ／英語のみ） <span id="sizeVal"></span></label><input type="range" id="size" min="24" max="80">
+      <label>日本語＋英語のとき：日本語の大きさ <span id="sizeJaVal"></span></label><input type="range" id="sizeJa" min="24" max="80">
+      <label>日本語＋英語のとき：英語の大きさ <span id="sizeEnVal"></span></label><input type="range" id="sizeEn" min="18" max="80">
       <label>位置</label><select id="pos"><option value="bottom">下</option><option value="top">上</option></select>
       <label><input type="checkbox" id="outline"> 縁取り</label>
       <label><input type="checkbox" id="volumeScale"> 叫ぶと大きくなる</label>
@@ -217,8 +231,11 @@ if (mode === "listen") {
 
   const $ = id => document.getElementById(id);
   function syncForm() {
-    $("color").value = settings.color; $("size").value = settings.size;
-    $("sizeVal").textContent = settings.size + "px"; $("pos").value = settings.pos;
+    $("color").value = settings.color;
+    $("size").value = settings.size; $("sizeVal").textContent = settings.size + "px";
+    $("sizeJa").value = settings.sizeJa; $("sizeJaVal").textContent = settings.sizeJa + "px";
+    $("sizeEn").value = settings.sizeEn; $("sizeEnVal").textContent = settings.sizeEn + "px";
+    $("pos").value = settings.pos;
     $("outline").checked = settings.outline; $("volumeScale").checked = settings.volumeScale;
     $("fadeSec").value = settings.fadeSec; $("counterWord").value = settings.counterWord;
     $("replacements").value = settings.replacements;
@@ -226,16 +243,18 @@ if (mode === "listen") {
       r.checked = r.value === (settings.langMode || "en");
   }
   function saveSettings() {
-    settings = { color:$("color").value, size:+$("size").value, pos:$("pos").value,
+    settings = { color:$("color").value, size:+$("size").value, sizeJa:+$("sizeJa").value, sizeEn:+$("sizeEn").value, pos:$("pos").value,
       outline:$("outline").checked, volumeScale:$("volumeScale").checked,
       fadeSec:+$("fadeSec").value, counterWord:$("counterWord").value.trim(),
       replacements:$("replacements").value,
       langMode: document.querySelector('input[name="langMode"]:checked')?.value || "en" };
     localStorage.setItem("lc-settings", JSON.stringify(settings));
     $("sizeVal").textContent = settings.size + "px";
+    $("sizeJaVal").textContent = settings.sizeJa + "px";
+    $("sizeEnVal").textContent = settings.sizeEn + "px";
     publish("settings", settings);
   }
-  for (const id of ["color","size","pos","outline","volumeScale","fadeSec","counterWord","replacements"])
+  for (const id of ["color","size","sizeJa","sizeEn","pos","outline","volumeScale","fadeSec","counterWord","replacements"])
     $(id).addEventListener("input", saveSettings);
   for (const r of document.querySelectorAll('input[name="langMode"]'))
     r.addEventListener("change", saveSettings);
