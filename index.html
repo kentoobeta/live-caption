@@ -6,7 +6,7 @@
 <script>
 /* 自動更新チェック: version.json が新しければキャッシュを避けて1回だけ再読み込み */
 (function(){
-  var APP_VERSION = "v6";
+  var APP_VERSION = "v7";
   try{
     fetch("version.json?t=" + Date.now(), {cache:"no-store"})
       .then(function(r){ return r.ok ? r.json() : null; })
@@ -86,6 +86,58 @@ const mode = params.get("mode") === "display" ? "display" : "listen";
 let room = params.get("room") || localStorage.getItem("lc-room") || "";
 if (!room) { room = [...crypto.getRandomValues(new Uint8Array(16))].map(b=>b.toString(16).padStart(2,"0")).join(""); }
 localStorage.setItem("lc-room", room);
+
+/* ---------- バックグラウンド維持対策 ----------
+   Chromeは裏に回ったタブのタイマー・rAF・音声認識を間引いたり止めたりする。
+   聞き役開始時にほぼ無音の音を流し続けて「音声再生中」の扱いにし、
+   WakeLock（画面スリープ防止）も併用して間引きを避ける。停止時に解放する。 */
+const KeepAlive = (() => {
+  let ctx = null, osc = null, gain = null, wakeLock = null, wanted = false;
+  async function acquireWakeLock() {
+    try {
+      if (wanted && navigator.wakeLock && !document.hidden && !wakeLock) {
+        wakeLock = await navigator.wakeLock.request("screen");
+        wakeLock.addEventListener("release", () => { wakeLock = null; });
+      }
+    } catch (e) {}
+  }
+  async function start() {
+    wanted = true;
+    try {
+      if (!ctx) {
+        const AC = window.AudioContext || window.webkitAudioContext;
+        if (AC) {
+          ctx = new AC();
+          osc = ctx.createOscillator();
+          gain = ctx.createGain();
+          osc.frequency.value = 30;
+          gain.gain.value = 0.0005; // ほぼ無音（-66dB）
+          osc.connect(gain); gain.connect(ctx.destination);
+          osc.start();
+        }
+      }
+      if (ctx && ctx.state === "suspended") await ctx.resume();
+    } catch (e) {}
+    acquireWakeLock();
+  }
+  function stop() {
+    wanted = false;
+    try { if (osc) osc.stop(); } catch (e) {}
+    try { if (ctx) ctx.close(); } catch (e) {}
+    osc = gain = ctx = null;
+    try { if (wakeLock) wakeLock.release(); } catch (e) {}
+    wakeLock = null;
+  }
+  const revive = () => {
+    if (!wanted) return;
+    if (ctx && ctx.state === "suspended") ctx.resume().catch(() => {});
+    acquireWakeLock();
+  };
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) revive(); });
+  window.addEventListener("focus", revive);
+  return { start, stop };
+})();
+
 
 const DEFAULTS = { color:"#ffffff", size:44, sizeJa:44, sizeEn:34, pos:"bottom", outline:true, fadeSec:6, langMode:"en" };
 const storedSettings = JSON.parse(localStorage.getItem("lc-settings")||"{}");
@@ -191,9 +243,9 @@ if (mode === "display") {
 if (mode === "listen") {
   document.body.className = "listen";
   // &v= はOBSブラウザソースの古いキャッシュ回避用（更新のたびに上げる）
-  const displayUrl = location.origin + location.pathname + "?mode=display&room=" + room + "&v=5";
+  const displayUrl = location.origin + location.pathname + "?mode=display&room=" + room + "&v=7";
   document.getElementById("app").innerHTML = `
-    <h1>🎤 ライブ字幕（聞き役）<small style="font-size:12px;color:#aa9"> v6</small></h1>
+    <h1>🎤 ライブ字幕（聞き役）<small style="font-size:12px;color:#aa9"> v7</small></h1>
     <p class="hint">Chrome / Edge で開いてください。OBSの中のブラウザでは音声認識が動きません。</p>
     <div class="card">
       <button id="toggle">聞き取りを始める</button><span id="status">停止中</span>
@@ -344,7 +396,7 @@ if (mode === "listen") {
 
   /* ---- speech recognition ---- */
   const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-  let rec = null, running = false, lastSend = 0;
+  let rec = null, running = false, lastSend = 0, recActive = false;
   function sendCaption(text, final) {
     $("now").textContent = text;
     if (!final) $("nowEn").textContent = "";
@@ -373,11 +425,22 @@ if (mode === "listen") {
         else if (Date.now() - lastSend > 150) { lastSend = Date.now(); sendCaption(text, false); }
       }
     };
-    rec.onerror = e => { if (e.error === "not-allowed") { running = false; updateBtn();
+    rec.onstart = () => { recActive = true; };
+    rec.onerror = e => { if (e.error === "not-allowed") { running = false; KeepAlive.stop(); updateBtn();
       $("status").textContent = "マイクが許可されていません"; } };
-    rec.onend = () => { if (running) setTimeout(()=>{ try{ rec.start(); }catch(e){} }, 300); };
-    rec.start();
+    rec.onend = () => { recActive = false;
+      if (running) setTimeout(tryStartRec, 300); };
+    tryStartRec();
   }
+  function tryStartRec() {
+    if (!rec || recActive) return;
+    try { rec.start(); } catch (e) {}
+  }
+  // 裏タブで認識が止まっても復帰・監視で再開する
+  document.addEventListener("visibilitychange", () => {
+    if (running) setTimeout(tryStartRec, 500);
+  });
+  setInterval(() => { if (running && !recActive) tryStartRec(); }, 3000);
   function updateBtn() {
     $("toggle").textContent = running ? "止める" : "聞き取りを始める";
     $("toggle").className = running ? "stop" : "";
@@ -385,8 +448,8 @@ if (mode === "listen") {
   }
   $("toggle").onclick = () => {
     running = !running; updateBtn();
-    if (running) { initTranslator(); startRec(); publish("settings", settings); }
-    else { if (rec) rec.stop(); publish("caption", { text:"", final:true, id:Date.now() }); }
+    if (running) { KeepAlive.start(); initTranslator(); startRec(); publish("settings", settings); }
+    else { KeepAlive.stop(); if (rec) rec.stop(); publish("caption", { text:"", final:true, id:Date.now() }); }
   };
 }
 </script>
