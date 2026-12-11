@@ -6,7 +6,7 @@
 <script>
 /* 自動更新チェック: version.json が新しければキャッシュを避けて1回だけ再読み込み */
 (function(){
-  var APP_VERSION = "v9";
+  var APP_VERSION = "v10";
   try{
     fetch("version.json?t=" + Date.now(), {cache:"no-store"})
       .then(function(r){ return r.ok ? r.json() : null; })
@@ -265,9 +265,9 @@ if (mode === "display") {
 if (mode === "listen") {
   document.body.className = "listen";
   // &v= はOBSブラウザソースの古いキャッシュ回避用（更新のたびに上げる）
-  const displayUrl = location.origin + location.pathname + "?mode=display&room=" + room + "&v=9";
+  const displayUrl = location.origin + location.pathname + "?mode=display&room=" + room + "&v=10";
   document.getElementById("app").innerHTML = `
-    <h1>🎤 ライブ字幕（聞き役）<small style="font-size:12px;color:#aa9"> v9</small></h1>
+    <h1>🎤 ライブ字幕（聞き役）<small style="font-size:12px;color:#aa9"> v10</small></h1>
     <p class="hint">Chrome / Edge で開いてください。OBSの中のブラウザでは音声認識が動きません。</p>
     <div class="card">
       <button id="toggle">聞き取りを始める</button><span id="status">停止中</span>
@@ -457,10 +457,15 @@ if (mode === "listen") {
       }
     };
     rec.onstart = () => { recActive = true; };
-    rec.onerror = e => { if (e.error === "not-allowed") { running = false; KeepAlive.stop(); updateBtn();
-      $("status").textContent = "マイクが許可されていません"; } };
+    rec.onerror = e => {
+      if (e.error === "not-allowed") { running = false; KeepAlive.stop(); updateBtn();
+        $("status").textContent = "マイクが許可されていません"; }
+      else if (e.error !== "no-speech" && e.error !== "aborted")
+        $("status").textContent = "認識エラー: " + e.error + "（自動で再起動を試みます）";
+    };
     rec.onend = () => { recActive = false;
-      if (running) setTimeout(tryStartRec, 300); };
+      // 同じ認識オブジェクトの再startが効かなくなることがあるので、毎回作り直す
+      if (running) setTimeout(() => { if (running && !recActive) startRec(); }, 300); };
     tryStartRec();
   }
   function tryStartRec() {
@@ -471,7 +476,7 @@ if (mode === "listen") {
   document.addEventListener("visibilitychange", () => {
     if (running) setTimeout(tryStartRec, 500);
   });
-  setInterval(() => { if (running && !recActive) tryStartRec(); }, 3000);
+  setInterval(() => { if (running && !recActive) startRec(); }, 3000);
   function updateBtn() {
     $("toggle").textContent = running ? "止める" : "聞き取りを始める";
     $("toggle").className = running ? "stop" : "";
