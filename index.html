@@ -6,7 +6,7 @@
 <script>
 /* 自動更新チェック: version.json が新しければキャッシュを避けて1回だけ再読み込み */
 (function(){
-  var APP_VERSION = "v11";
+  var APP_VERSION = "v12";
   try{
     fetch("version.json?t=" + Date.now(), {cache:"no-store"})
       .then(function(r){ return r.ok ? r.json() : null; })
@@ -265,9 +265,9 @@ if (mode === "display") {
 if (mode === "listen") {
   document.body.className = "listen";
   // &v= はOBSブラウザソースの古いキャッシュ回避用（更新のたびに上げる）
-  const displayUrl = location.origin + location.pathname + "?mode=display&room=" + room + "&v=11";
+  const displayUrl = location.origin + location.pathname + "?mode=display&room=" + room + "&v=12";
   document.getElementById("app").innerHTML = `
-    <h1>🎤 ライブ字幕（聞き役）<small style="font-size:12px;color:#aa9"> v11</small></h1>
+    <h1>🎤 ライブ字幕（聞き役）<small style="font-size:12px;color:#aa9"> v12</small></h1>
     <p class="hint">Chrome / Edge で開いてください。OBSの中のブラウザでは音声認識が動きません。</p>
     <div class="card">
       <button id="toggle">聞き取りを始める</button><span id="status">停止中</span>
@@ -493,7 +493,10 @@ if (mode === "listen") {
   $("toggle").onclick = () => {
     running = !running; updateBtn();
     if (running) { KeepAlive.start(); initTranslator(); startRec(); publish("settings", settings); }
-    else { KeepAlive.stop(); if (rec) rec.stop(); publish("caption", { text:"", final:true, id:Date.now() }); }
+    else { KeepAlive.stop(); if (rec) rec.stop(); publish("caption", { text:"", final:true, id:Date.now() });
+      const msg = { type: "kentoo-speech-stopped", at: Date.now() };
+      try { if (speechBC) speechBC.postMessage(msg); } catch (e) {}
+      try { if (window.parent !== window) window.parent.postMessage(msg, location.origin); } catch (e) {} }
   };
 }
 </script>
