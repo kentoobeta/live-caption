@@ -6,7 +6,7 @@
 <script>
 /* 自動更新チェック: version.json が新しければキャッシュを避けて1回だけ再読み込み */
 (function(){
-  var APP_VERSION = "v12";
+  var APP_VERSION = "v13";
   try{
     fetch("version.json?t=" + Date.now(), {cache:"no-store"})
       .then(function(r){ return r.ok ? r.json() : null; })
@@ -163,7 +163,7 @@ function subscribe(path, cb) {
        字幕・テロップ・ベータが止まる原因になった（2026-12-12）。
        ETag条件付きの連鎖ポーリングに変更（変化なしは304で本文なし）。 */
     const url = `${DATABASE_URL}/rooms/${room}/${path}.json`;
-    const interval = /state|caption/.test(path) ? 180 : 1000;
+    const interval = /state|caption/.test(path) ? 300 : 1000;
     let etag = null, lastBody = null;
     (async () => {
       for (;;) {
@@ -265,7 +265,7 @@ if (mode === "display") {
 if (mode === "listen") {
   document.body.className = "listen";
   // &v= はOBSブラウザソースの古いキャッシュ回避用（更新のたびに上げる）
-  const displayUrl = location.origin + location.pathname + "?mode=display&room=" + room + "&v=12";
+  const displayUrl = location.origin + location.pathname + "?mode=display&room=" + room + "&v=13";
   document.getElementById("app").innerHTML = `
     <h1>🎤 ライブ字幕（聞き役）<small style="font-size:12px;color:#aa9"> v12</small></h1>
     <p class="hint">Chrome / Edge で開いてください。OBSの中のブラウザでは音声認識が動きません。</p>
